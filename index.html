@@ -284,11 +284,6 @@ main {
   background: linear-gradient(var(--btn-tan), var(--btn-tan-deep));
   box-shadow: 0 4px 0 #c8a768, 0 8px 14px rgba(200, 167, 104, 0.3);
 }
-.btn-share {
-  background: linear-gradient(#6cc4ef, #46a6df);
-  box-shadow: 0 4px 0 #3489c2, 0 8px 14px rgba(70, 166, 223, 0.3);
-  white-space: nowrap;
-}
 
 .options-row {
   display: flex;
@@ -423,7 +418,6 @@ input[type='range']::-webkit-slider-thumb {
         </div>
         <button class="btn btn-speak" id="speak-btn">말하기</button>
         <button class="btn btn-save" id="save-btn">저장</button>
-        <button class="btn btn-share" id="share-btn" title="이 문장을 링크로 공유">🔗 공유</button>
       </div>
       <div class="options-row">
         <div class="voice-group" role="group" aria-label="목소리 선택">
@@ -602,7 +596,6 @@ window.Animalese = {
   const inputEl = $('#text-input');
   const speakBtn = $('#speak-btn');
   const saveBtn = $('#save-btn');
-  const shareBtn = $('#share-btn');
   const voiceBtns = document.querySelectorAll('.voice-btn');
   const toneSlider = $('#tone-slider');
   const speedSlider = $('#speed-slider');
@@ -798,69 +791,9 @@ window.Animalese = {
     voiceBtns.forEach((b) => b.classList.toggle('active', b.dataset.voice === voice));
   }
 
-  /** 현재 문장·이름·목소리를 담은 공유용 URL 생성 */
-  function buildShareUrl() {
-    const url = new URL(location.href);
-    const params = new URLSearchParams();
-    const text = inputEl.value.trim();
-    const name = nameTag.textContent.trim();
-    if (text) params.set('t', text);
-    if (name && name !== '너굴') params.set('n', name);
-    if (voice === 'high') params.set('v', 'high');
-    url.search = params.toString();
-    url.hash = '';
-    return url.toString();
-  }
-
-  /** 링크 공유: 네이티브 공유 시트 → 실패 시 클립보드 복사 */
-  async function share() {
-    const text = inputEl.value.trim();
-    if (!text) {
-      inputEl.focus();
-      wiggle(inputEl.parentElement);
-      return;
-    }
-    const shareUrl = buildShareUrl();
-    if (navigator.share) {
-      try {
-        await navigator.share({
-          title: '말하는 동물의 숲',
-          text: `"${text}" — 동물의 숲 목소리로 들어보세요!`,
-          url: shareUrl,
-        });
-        return;
-      } catch (err) {
-        if (err && err.name === 'AbortError') return; // 사용자가 취소
-        // 그 외에는 클립보드 폴백
-      }
-    }
-    try {
-      await navigator.clipboard.writeText(shareUrl);
-      setStatus('링크를 복사했어요! 붙여넣기 해서 공유하세요.');
-      setTimeout(() => setStatus(''), 3500);
-    } catch (_) {
-      // 클립보드도 막힌 환경: 입력창에 넣어 수동 복사 유도
-      inputEl.value = shareUrl;
-      inputEl.select();
-      setStatus('이 링크를 복사해서 공유하세요.');
-      setTimeout(() => setStatus(''), 4000);
-    }
-  }
-
-  /** 공유 링크로 열렸을 때 문장·이름·목소리 복원 */
-  function applyUrlParams() {
-    const params = new URLSearchParams(location.search);
-    const text = params.get('t');
-    const name = params.get('n');
-    if (text) inputEl.value = text.slice(0, 120);
-    if (name) nameTag.textContent = name.slice(0, 8);
-    if (params.get('v') === 'high') setVoice('high');
-  }
-
   // ---- 이벤트 ----
   speakBtn.addEventListener('click', speak);
   saveBtn.addEventListener('click', save);
-  shareBtn.addEventListener('click', share);
   inputEl.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.isComposing) {
       e.preventDefault();
@@ -895,9 +828,6 @@ window.Animalese = {
     $('#avatar-isabelle').src = 'data:image/png;base64,' + window.IMAGE_DATA.isabelle;
     $('#app-logo').src = 'data:image/png;base64,' + window.IMAGE_DATA.logo;
   }
-
-  // 공유 링크 파라미터 복원
-  applyUrlParams();
 
   // 초기 대사
   dialogueText.textContent = PLACEHOLDER;
