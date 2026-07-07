@@ -604,13 +604,20 @@ window.Animalese = {
   const statusEl = $('#status');
 
   // ---- 상태 ----
-  let audioCtx = null;
+  let audioCtx = null; // 디코드 전용 (재생은 <audio>로)
   let buffers = { normal: null, high: null }; // AudioBuffer[20]
   let decoding = null; // Promise
   let voice = 'normal';
   let playToken = 0; // 재생 중단용 토큰
-  let activeSources = [];
   let tickTimer = null; // 타자기 인터벌
+
+  // iOS 무음 스위치/제스처 제약을 피하려고 <audio> 미디어 재생 사용
+  const player = new Audio();
+  player.setAttribute('playsinline', '');
+  player.preload = 'auto';
+  let currentUrl = null; // 재생 중 blob URL
+  let silentUrl = null; // 언락용 무음 WAV
+  let playerUnlocked = false;
 
   const PLACEHOLDER = '여기에 대사가 나와요! 아래에 문장을 쓰고 말하기를 눌러 보세요.';
 
@@ -618,12 +625,57 @@ window.Animalese = {
     statusEl.textContent = msg || '';
   }
 
+  // 디코드/오프라인 렌더용 컨텍스트 (여기로는 재생하지 않으므로 resume 불필요)
   function getCtx() {
     if (!audioCtx) {
       audioCtx = new (window.AudioContext || window.webkitAudioContext)();
     }
-    if (audioCtx.state === 'suspended') audioCtx.resume();
     return audioCtx;
+  }
+
+  /** 스케줄을 오프라인 렌더 → WAV 바이트 (재생·저장 공통) */
+  async function renderMix(clips, items, total) {
+    const sampleRate = clips[0].sampleRate;
+    const frames = Math.max(1, Math.ceil((total + 0.05) * sampleRate));
+    const OfflineCtx = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+    const offline = new OfflineCtx(1, frames, sampleRate);
+    for (const it of items) {
+      if (it.clip === -1) continue;
+      const src = offline.createBufferSource();
+      src.buffer = clips[it.clip];
+      src.playbackRate.value = it.rate;
+      src.connect(offline.destination);
+      src.start(it.t);
+    }
+    const rendered = await offline.startRendering();
+    return E.audioBufferToWav(rendered);
+  }
+
+  /** 언락용 짧은 무음 WAV (1회 생성) */
+  function ensureSilentUrl() {
+    if (silentUrl) return silentUrl;
+    const ctx = getCtx();
+    const buf = ctx.createBuffer(1, 2048, ctx.sampleRate || 44100);
+    silentUrl = URL.createObjectURL(new Blob([E.audioBufferToWav(buf)], { type: 'audio/wav' }));
+    return silentUrl;
+  }
+
+  /** 첫 사용자 제스처에서 <audio>를 언락 (iOS는 제스처 내 최초 play() 필요) */
+  function unlockPlayer() {
+    if (playerUnlocked) return;
+    try {
+      player.src = ensureSilentUrl();
+      const p = player.play();
+      if (p && p.then) {
+        p.then(() => {
+          player.pause();
+          try { player.currentTime = 0; } catch (_) { /* noop */ }
+          playerUnlocked = true;
+        }).catch(() => { /* 다음 제스처에서 재시도 */ });
+      } else {
+        playerUnlocked = true;
+      }
+    } catch (_) { /* noop */ }
   }
 
   /** 첫 사용자 제스처 이후 40개 클립 디코드 (1회) */
@@ -667,10 +719,7 @@ window.Animalese = {
       clearInterval(tickTimer);
       tickTimer = null;
     }
-    activeSources.forEach((src) => {
-      try { src.stop(); } catch (_) { /* already stopped */ }
-    });
-    activeSources = [];
+    try { player.pause(); } catch (_) { /* noop */ }
     bubble.classList.remove('speaking');
     nextArrow.classList.remove('show');
   }
@@ -688,32 +737,36 @@ window.Animalese = {
 
     stopPlayback();
     const token = playToken;
-    const ctx = getCtx();
     const clips = buffers[voice];
     const durations = clips.map((b) => b.duration);
     const { items, total } = E.buildSchedule(text, durations, currentOpts());
 
-    // 오디오 스케줄
-    const t0 = ctx.currentTime + 0.08;
-    for (const it of items) {
-      if (it.clip === -1) continue;
-      const src = ctx.createBufferSource();
-      src.buffer = clips[it.clip];
-      src.playbackRate.value = it.rate;
-      src.connect(ctx.destination);
-      src.start(t0 + it.t);
-      activeSources.push(src);
+    // 오프라인 렌더 → <audio> 재생 (iOS 무음 스위치·제스처 우회)
+    let wav;
+    try {
+      wav = await renderMix(clips, items, total);
+    } catch (err) {
+      console.error('render failed:', err);
+      return;
     }
+    if (token !== playToken) return;
 
-    // 타자기 동기화 — 오디오 클록 기준.
-    // rAF는 백그라운드 탭에서 완전히 멈추므로 setInterval 사용 (스로틀돼도 따라잡음)
+    if (currentUrl) URL.revokeObjectURL(currentUrl);
+    currentUrl = URL.createObjectURL(new Blob([wav], { type: 'audio/wav' }));
+    player.src = currentUrl;
+    try { player.currentTime = 0; } catch (_) { /* noop */ }
+    player.play().catch((err) => console.warn('play blocked:', err));
+
+    // 타자기 동기화 — 벽시계 기준(오디오가 막혀도 멈추지 않음).
+    // setInterval은 백그라운드 탭에서 스로틀돼도 performance.now로 따라잡음
     dialogueText.textContent = '';
     dialogueText.classList.remove('placeholder');
     bubble.classList.add('speaking');
+    const startedAt = performance.now();
     let shown = 0;
     tickTimer = setInterval(() => {
       if (token !== playToken) return; // stopPlayback이 clearInterval도 하지만 안전망
-      const elapsed = ctx.currentTime - t0;
+      const elapsed = (performance.now() - startedAt) / 1000;
       while (shown < items.length && items[shown].t <= elapsed) {
         appendChar(items[shown].char);
         shown++;
@@ -750,19 +803,7 @@ window.Animalese = {
       const clips = buffers[voice];
       const durations = clips.map((b) => b.duration);
       const { items, total } = E.buildSchedule(text, durations, currentOpts());
-      const sampleRate = clips[0].sampleRate;
-      const frames = Math.max(1, Math.ceil((total + 0.05) * sampleRate));
-      const offline = new OfflineAudioContext(1, frames, sampleRate);
-      for (const it of items) {
-        if (it.clip === -1) continue;
-        const src = offline.createBufferSource();
-        src.buffer = clips[it.clip];
-        src.playbackRate.value = it.rate;
-        src.connect(offline.destination);
-        src.start(it.t);
-      }
-      const rendered = await offline.startRendering();
-      const wav = E.audioBufferToWav(rendered);
+      const wav = await renderMix(clips, items, total);
       const blob = new Blob([wav], { type: 'audio/wav' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -792,6 +833,10 @@ window.Animalese = {
   }
 
   // ---- 이벤트 ----
+  // 첫 제스처(터치/클릭)에서 오디오 언락 — speak/save의 비동기 재생을 위해 미리
+  ['pointerdown', 'touchstart', 'click'].forEach((ev) =>
+    document.addEventListener(ev, unlockPlayer, { passive: true })
+  );
   speakBtn.addEventListener('click', speak);
   saveBtn.addEventListener('click', save);
   inputEl.addEventListener('keydown', (e) => {
@@ -834,7 +879,11 @@ window.Animalese = {
   dialogueText.classList.add('placeholder');
 
   // 테스트 훅
-  window.__app = { speak, save, get buffers() { return buffers; }, ensureDecoded, getCtx };
+  window.__app = {
+    speak, save, ensureDecoded, getCtx, renderMix,
+    get buffers() { return buffers; },
+    get player() { return player; },
+  };
 })();
 
 </script>
