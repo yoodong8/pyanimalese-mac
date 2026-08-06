@@ -456,192 +456,66 @@ const SPACE_CLIP = 19; // 20번째 클립 = 공백
 const CLIP_COUNT = 20;
 
 /**
- * 한국어 단모음 포먼트 프리셋 [F1, F2, F3] (Hz). 각 항목 [주파수, Q, 상대게인].
- * 이 공명주파수가 "어떤 모음인지"를 결정한다 (피치가 아니라 포먼트가 모음 정체성).
+ * 문자 → 클립 인덱스 (0~19). 지원하지 않는 문자는 -1.
+ * 완성형 한글은 초성 인덱스 수식, 호환 자모(ㄱ~ㅎ) 단독 입력도 지원.
  */
-// [주파수Hz, Q, 상대게인]. 톱니파의 고주파 감쇠를 보정하려 F2·F3 게인을 크게 잡음.
-const VOWEL = {
-  a:  [[800, 8, 1.0], [1300, 12, 1.1], [2600, 12, 0.35]], // ㅏ
-  eo: [[640, 8, 1.0], [1050, 12, 1.0], [2500, 12, 0.3]],  // ㅓ
-  o:  [[450, 9, 1.0], [820, 13, 0.75], [2500, 12, 0.22]], // ㅗ
-  u:  [[350, 10, 1.0], [780, 13, 0.6], [2400, 12, 0.2]],  // ㅜ
-  eu: [[350, 10, 0.85], [1550, 12, 1.15], [2500, 12, 0.4]],// ㅡ
-  i:  [[290, 11, 0.7], [2300, 13, 1.7], [3000, 13, 0.9]], // ㅣ
-  e:  [[430, 9, 0.9], [2050, 12, 1.5], [2800, 13, 0.6]],  // ㅔ
-  ae: [[580, 8, 1.0], [1850, 12, 1.25], [2600, 12, 0.45]],// ㅐ
-};
-
-/**
- * 중성(모음) 21종 → 포먼트 프리셋. 이중모음은 대표(주) 모음으로 근사.
- * 인덱스 = (완성형코드 % 588) / 28  →  ㅏㅐㅑㅒㅓㅔㅕㅖㅗㅘㅙㅚㅛㅜㅝㅞㅟㅠㅡㅢㅣ
- */
-const JUNG_VOWEL = [
-  VOWEL.a,  // ㅏ
-  VOWEL.ae, // ㅐ
-  VOWEL.a,  // ㅑ (j+ㅏ)
-  VOWEL.ae, // ㅒ
-  VOWEL.eo, // ㅓ
-  VOWEL.e,  // ㅔ
-  VOWEL.eo, // ㅕ
-  VOWEL.e,  // ㅖ
-  VOWEL.o,  // ㅗ
-  VOWEL.a,  // ㅘ (w+ㅏ)
-  VOWEL.e,  // ㅙ
-  VOWEL.e,  // ㅚ
-  VOWEL.o,  // ㅛ
-  VOWEL.u,  // ㅜ
-  VOWEL.eo, // ㅝ (w+ㅓ)
-  VOWEL.e,  // ㅞ
-  VOWEL.i,  // ㅟ (w+ㅣ)
-  VOWEL.u,  // ㅠ
-  VOWEL.eu, // ㅡ
-  VOWEL.i,  // ㅢ
-  VOWEL.i,  // ㅣ
-];
-
-/**
- * 종성(받침) 28종 → 재생할 자음 클립 인덱스. 0=받침없음(-1).
- * 한국어 7종성 대표음(ㄱㄴㄷㄹㅁㅂㅇ)에 맞춰 매핑.
- * 인덱스 = 완성형코드 % 28
- */
-const JONG_CLIP = [
-  -1, // 0 없음
-  0,  // ㄱ→ㄱ
-  0,  // ㄲ→ㄱ
-  0,  // ㄳ→ㄱ
-  2,  // ㄴ→ㄴ
-  2,  // ㄵ→ㄴ
-  2,  // ㄶ→ㄴ
-  3,  // ㄷ→ㄷ
-  5,  // ㄹ→ㄹ
-  0,  // ㄺ→ㄱ
-  6,  // ㄻ→ㅁ
-  5,  // ㄼ→ㄹ
-  5,  // ㄽ→ㄹ
-  5,  // ㄾ→ㄹ
-  7,  // ㄿ→ㅂ
-  5,  // ㅀ→ㄹ
-  6,  // ㅁ→ㅁ
-  7,  // ㅂ→ㅂ
-  7,  // ㅄ→ㅂ
-  3,  // ㅅ→ㄷ
-  3,  // ㅆ→ㄷ
-  11, // ㅇ→ㅇ
-  3,  // ㅈ→ㄷ
-  3,  // ㅊ→ㄷ
-  0,  // ㅋ→ㄱ
-  3,  // ㅌ→ㄷ
-  7,  // ㅍ→ㅂ
-  3,  // ㅎ→ㄷ
-];
-
-/** 문자 → 음절 분해. 완성형은 {cho,jung,jong}, 단독 자음은 jung=-1, 그 외 null */
-function decompose(ch) {
+function clipIndexOf(ch) {
   const cp = ch.codePointAt(0);
   if (cp >= 0xac00 && cp <= 0xd7a3) {
-    const code = cp - 0xac00;
-    return { cho: Math.floor(code / 588), jung: Math.floor((code % 588) / 28), jong: code % 28 };
+    return Math.floor((cp - 0xac00) / 588);
   }
-  const ci = CHOSEONG.indexOf(ch);
-  if (ci !== -1) return { cho: ci, jung: -1, jong: 0 };
-  return null;
-}
-
-/** 문자 → 초성 클립 인덱스(하위호환). 공백=19, 미지원=-1 */
-function clipIndexOf(ch) {
-  const d = decompose(ch);
-  if (d) return d.cho;
+  const jamoIdx = CHOSEONG.indexOf(ch);
+  if (jamoIdx !== -1) return jamoIdx;
   if (ch === ' ') return SPACE_CLIP;
   return -1;
 }
 
 /**
- * 원본과 동일한 랜덤 피치(하위호환용): rate = 2^(tone × 2 × uniform(0.96, 1.15))
+ * 원본과 동일한 랜덤 피치: rate = 2^(tone × 2 × uniform(0.96, 1.15))
+ * tone=1 이 원본 기본값.
  */
 function randomRate(tone, rng) {
   const u = 0.96 + (rng || Math.random)() * (1.15 - 0.96);
   return Math.pow(2, tone * 2 * u);
 }
 
-const CHO_IEUNG = 11; // 초성 ㅇ (무음 초성 → 모음만 발음)
-const F0_BASE = 235; // 합성 모음 기본 피치(Hz). 낮출수록 배음이 촘촘해 모음이 또렷
-
 /**
- * 문장 → 재생 스케줄 (한국어 근사: 자음 어택 + 합성 모음 + 짧은 받침).
+ * 문장 → 재생 스케줄 (원본 PyAnimalese 방식: 초성 클립 + 랜덤 피치).
  * @param {string} text
  * @param {number[]} clipDurations 클립별 원본 길이(초), 길이 20
  * @param {{tone:number, speed:number, rng:function}} opts
  * @returns {{
- *   items: Array<{char:string, t:number, dur:number}>,     // 타자기 단위(입력 글자마다 1개)
- *   events: Array<Object>,                                  // kind 'clip' | 'vowel'
+ *   items: Array<{char:string, t:number, dur:number}>,          // 타자기 단위(입력 글자마다 1개)
+ *   events: Array<{clip:number, rate:number, t:number}>,        // 오디오 이벤트
  *   total: number
  * }}
  */
 function buildSchedule(text, clipDurations, opts) {
   const tone = (opts && opts.tone) || 1;
   const speed = (opts && opts.speed) || 1;
-  const rng = (opts && opts.rng) || Math.random;
-  const base = Math.pow(2, tone * 2 * 1.05); // 자음 클립의 동숲 옥타브업 유지
-
-  const ONSET = 0.05;     // 자음 어택 길이(출력 초)
-  const VOWEL_DUR = 0.13; // 합성 모음 길이(출력 초)
-  const CODA = 0.05;      // 받침 자음 버스트 길이
-  const SKIP_ADVANCE = 0.06;
+  const rng = opts && opts.rng;
+  const SKIP_ADVANCE = 0.06; // 미지원 문자도 타자기 진행을 위해 약간 전진
 
   const items = [];
   const events = [];
   let t = 0;
-  let end = 0;
+  let soundEnd = 0;
 
-  for (const ch of text) {
-    const d = decompose(ch);
-    if (d && d.jung >= 0) {
-      // ── 완성형 음절: (자음 어택) + 합성 모음 (+ 받침) ──
-      const jitter = 1 + (rng() - 0.5) * 0.06;
-      const hasOnset = d.cho !== CHO_IEUNG; // ㅇ 초성은 무음 → 모음만
-      const onsetOut = hasOnset ? ONSET : 0;
-
-      if (hasOnset) {
-        events.push({ kind: 'clip', clip: d.cho, rate: base * jitter, t, stop: t + onsetOut, gain: 0.85 });
-      }
-      const vowelT = t + onsetOut * 0.5; // 자음 끝자락에 겹쳐 모음 시작
-      events.push({
-        kind: 'vowel',
-        t: vowelT,
-        dur: VOWEL_DUR,
-        f0: F0_BASE * tone * jitter,
-        formants: JUNG_VOWEL[d.jung],
-        gain: 1.3, // 모음이 음절의 주인공이 되도록 크게
-      });
-      let syllEnd = vowelT + VOWEL_DUR;
-
-      if (d.jong && JONG_CLIP[d.jong] >= 0) {
-        const codaT = vowelT + VOWEL_DUR * 0.9;
-        events.push({ kind: 'clip', clip: JONG_CLIP[d.jong], rate: base * 1.15 * jitter, t: codaT, stop: codaT + CODA, gain: 0.55 });
-        syllEnd = Math.max(syllEnd, codaT + CODA);
-      }
-
-      items.push({ char: ch, t, dur: syllEnd - t });
-      end = Math.max(end, syllEnd);
-      t += (onsetOut * 0.5 + VOWEL_DUR) / speed;
-    } else if (d) {
-      // ── 단독 자음(ㄱ 등): 클립만 짧게 ──
-      const dur = clipDurations[d.cho] / base;
-      events.push({ kind: 'clip', clip: d.cho, rate: base, t, gain: 0.9 });
-      items.push({ char: ch, t, dur });
-      end = Math.max(end, t + dur);
-      t += dur / speed;
-    } else if (ch === ' ') {
-      const pause = 0.09;
-      items.push({ char: ch, t, dur: pause });
-      end = Math.max(end, t + pause);
-      t += pause / speed;
-    } else {
-      items.push({ char: ch, t, dur: 0 }); // 미지원 문자: 소리 없이 타자기만
+  for (const char of text) {
+    const clip = clipIndexOf(char);
+    if (clip === -1) {
+      items.push({ char, t, dur: 0 });
       t += SKIP_ADVANCE / speed;
+    } else {
+      const rate = randomRate(tone, rng);
+      const dur = clipDurations[clip] / rate;
+      events.push({ clip, rate, t });
+      items.push({ char, t, dur });
+      soundEnd = Math.max(soundEnd, t + dur);
+      t += dur / speed;
     }
   }
-  return { items, events, total: Math.max(t, end) };
+  return { items, events, total: Math.max(t, soundEnd) };
 }
 
 /** base64 → ArrayBuffer */
@@ -702,10 +576,6 @@ window.Animalese = {
   CHOSEONG,
   SPACE_CLIP,
   CLIP_COUNT,
-  VOWEL,
-  JUNG_VOWEL,
-  JONG_CLIP,
-  decompose,
   clipIndexOf,
   randomRate,
   buildSchedule,
@@ -769,64 +639,18 @@ window.Animalese = {
     return audioCtx;
   }
 
-  /** 녹음 클립 버스트를 오프라인 컨텍스트에 추가 */
-  function addClip(ctx, clips, ev) {
-    const src = ctx.createBufferSource();
-    src.buffer = clips[ev.clip];
-    src.playbackRate.value = ev.rate;
-    if (ev.gain != null && ev.gain !== 1) {
-      const g = ctx.createGain();
-      g.gain.value = ev.gain;
-      src.connect(g);
-      g.connect(ctx.destination);
-    } else {
-      src.connect(ctx.destination);
-    }
-    src.start(ev.t);
-    if (ev.stop != null) src.stop(ev.stop);
-  }
-
-  /** 합성 모음: 톱니 소스 → 병렬 밴드패스(포먼트) → 엔벨로프 (source-filter 모델) */
-  function addVowel(ctx, ev) {
-    const osc = ctx.createOscillator();
-    osc.type = 'sawtooth';
-    osc.frequency.value = ev.f0;
-
-    const env = ctx.createGain();
-    const t = ev.t;
-    const d = ev.dur;
-    const atk = 0.014;
-    const rel = 0.045;
-    env.gain.setValueAtTime(0.0001, t);
-    env.gain.exponentialRampToValueAtTime(ev.gain, t + atk);
-    env.gain.setValueAtTime(ev.gain, Math.max(t + atk, t + d - rel));
-    env.gain.exponentialRampToValueAtTime(0.0001, t + d);
-
-    for (const [freq, q, g] of ev.formants) {
-      const bp = ctx.createBiquadFilter();
-      bp.type = 'bandpass';
-      bp.frequency.value = freq;
-      bp.Q.value = q;
-      const fg = ctx.createGain();
-      fg.gain.value = g;
-      osc.connect(bp);
-      bp.connect(fg);
-      fg.connect(env);
-    }
-    env.connect(ctx.destination);
-    osc.start(t);
-    osc.stop(t + d + 0.02);
-  }
-
   /** 오디오 이벤트들을 오프라인 렌더 → WAV 바이트 (재생·저장 공통) */
   async function renderMix(clips, events, total) {
     const sampleRate = clips[0].sampleRate;
-    const frames = Math.max(1, Math.ceil((total + 0.1) * sampleRate));
+    const frames = Math.max(1, Math.ceil((total + 0.05) * sampleRate));
     const OfflineCtx = window.OfflineAudioContext || window.webkitOfflineAudioContext;
     const offline = new OfflineCtx(1, frames, sampleRate);
     for (const ev of events) {
-      if (ev.kind === 'vowel') addVowel(offline, ev);
-      else addClip(offline, clips, ev);
+      const src = offline.createBufferSource();
+      src.buffer = clips[ev.clip];
+      src.playbackRate.value = ev.rate;
+      src.connect(offline.destination);
+      src.start(ev.t);
     }
     const rendered = await offline.startRendering();
     return E.audioBufferToWav(rendered);
